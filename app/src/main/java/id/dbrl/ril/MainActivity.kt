@@ -7,6 +7,8 @@ import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Bundle
 import android.os.SystemClock
@@ -647,9 +649,28 @@ class MainActivity : Activity() {
             appendLine("Device owner: ${if (Kebijakan.pemilik(this@MainActivity)) "ya" else "BELUM"}")
             appendLine("Terkunci: ${if (am.lockTaskModeState != ActivityManager.LOCK_TASK_MODE_NONE) "ya" else "tidak"}")
             appendLine("Tailscale terpasang: ${if (Kebijakan.terpasang(this@MainActivity, Setelan.PAKET_TAILSCALE)) "ya" else "TIDAK"}")
+            appendLine("Jaringan: ${jaringanTeks()}")
             append("Alamat: ${setelan.alamat}")
         }
         AlertDialog.Builder(this).setTitle("Status perangkat").setMessage(teks).setPositiveButton("Tutup", null).show()
+    }
+
+    /** Semua jaringan yang sedang tersambung, untuk diagnosis tablet "offline" (23 Nov 2026). */
+    @Suppress("DEPRECATION")
+    private fun jaringanTeks(): String {
+        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        val daftar = cm.allNetworks.mapNotNull { n ->
+            val c = cm.getNetworkCapabilities(n) ?: return@mapNotNull null
+            val jenis = when {
+                c.hasTransport(NetworkCapabilities.TRANSPORT_VPN) -> "VPN/Tailscale"
+                c.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "Wi-Fi"
+                c.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "Seluler"
+                c.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "LAN"
+                else -> "lain"
+            }
+            jenis + if (c.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) " (internet OK)" else " (TANPA internet)"
+        }
+        return daftar.joinToString(", ").ifEmpty { "TIDAK ADA" }
     }
 
     private fun masukPerawatan() {

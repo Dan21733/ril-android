@@ -5,7 +5,9 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
     <!-- Android 11+: supaya Ril bisa menemukan aplikasi kamera (tombol "Ambil foto" bukti transfer). -->
+    <!-- Android 11+: tanpa ini Ril tidak bisa melihat Tailscale ("Tailscale belum terpasang" padahal ada). -->
     <queries>
+        <package android:name="com.tailscale.ipn" />
         <intent>
             <action android:name="android.media.action.IMAGE_CAPTURE" />
         </intent>
