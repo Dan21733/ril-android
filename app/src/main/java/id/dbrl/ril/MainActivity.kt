@@ -145,8 +145,14 @@ class MainActivity : Activity() {
             text = "Coba lagi"
             setOnClickListener { galat.visibility = View.GONE; bersihkanRiwayat = true; web.loadUrl(setelan.alamat) }
         }
+        // Tanpa PIN: karyawan bisa melihat di mana putusnya dan memfoto layarnya untuk pemilik.
+        val cek = Button(this).apply {
+            text = "Cek sambungan"
+            setOnClickListener { tesSambungan() }
+        }
         galat.addView(galatTeks)
         galat.addView(coba, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(16) })
+        galat.addView(cek, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) })
         isi.addView(galat, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
 
         // Pemicu menu pemilik: kotak tak terlihat di pojok kanan atas.
@@ -342,7 +348,12 @@ class MainActivity : Activity() {
             val uri = fotoKameraUri
             val ada = resultCode == Activity.RESULT_OK && f != null && uri != null && f.length() > 0
             unggahan?.onReceiveValue(if (ada) arrayOf(uri!!) else null)
-            if (!ada) f?.delete()
+            if (!ada) {
+                f?.delete()
+                // Dulu diam saja: kasir mengira foto sudah masuk, padahal yang tampil masih foto nota
+                // sebelumnya (kasus foto bukti "bergeser satu transaksi", Des 2026).
+                pesan(if (resultCode == Activity.RESULT_OK) "Foto tidak tersimpan. Ambil foto lagi." else "Kamera ditutup tanpa foto. Ambil foto lagi.")
+            }
             unggahan = null; fotoKamera = null; fotoKameraUri = null
             return
         }
@@ -429,6 +440,7 @@ class MainActivity : Activity() {
             "Sembunyikan / munculkan aplikasi" to { aturAplikasi() },
             "Ganti PIN pemilik" to { mintaPinBaru(wajib = false) },
             "Status perangkat" to { statusPerangkat() },
+            "Tes sambungan" to { tesSambungan() },
         )
         if (pemilik) {
             if (perawatan) pilihan.add(Pair("Kunci lagi") { perawatan = false; kunci(); pesan("Tablet dikunci lagi.") })
@@ -653,6 +665,31 @@ class MainActivity : Activity() {
             append("Alamat: ${setelan.alamat}")
         }
         AlertDialog.Builder(this).setTitle("Status perangkat").setMessage(teks).setPositiveButton("Tutup", null).show()
+    }
+
+    /** Tes sambungan Ril ke server dan printer, tahap demi tahap (Sambungan.kt, 11 Des 2026). */
+    private fun tesSambungan() {
+        val tunggu = AlertDialog.Builder(this).setTitle("Tes sambungan")
+            .setMessage("Memeriksa jaringan, server, dan printer… (paling lama ±20 detik)")
+            .setCancelable(false).show()
+        val alamat = setelan.alamat
+        val kasir = setelan.mode == Setelan.MODE_KASIR
+        val printer = setelan.printer
+        Thread {
+            val h = runCatching { Sambungan.uji(applicationContext, alamat, kasir, printer) }
+                .getOrElse { Sambungan.Hasil("Tes gagal dijalankan: ${it.message}", "", false) }
+            val versi = runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull() ?: "-"
+            runOnUiThread {
+                tunggu.dismiss()
+                if (isFinishing) return@runOnUiThread
+                AlertDialog.Builder(this)
+                    .setTitle(if (h.baik) "Sambungan baik" else "Ada yang putus")
+                    .setMessage("${h.kesimpulan}\n\n${h.rincian}\n\nRil $versi · ${android.os.Build.MODEL}")
+                    .setPositiveButton("Tutup", null)
+                    .setNeutralButton("Tes lagi") { _, _ -> tesSambungan() }
+                    .show()
+            }
+        }.start()
     }
 
     /** Semua jaringan yang sedang tersambung, untuk diagnosis tablet "offline" (23 Nov 2026). */

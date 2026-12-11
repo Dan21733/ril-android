@@ -19,8 +19,18 @@ selalu menyala. Aplikasi lain bisa disembunyikan (tidak jalan sama sekali) dari 
 **Menu pemilik:** ketuk pojok kanan atas layar 5 kali dalam 3 detik, lalu masukkan PIN pemilik.
 Isinya: muat ulang, Wi-Fi, buka Tailscale, mode tablet, **printer** (cari otomatis / isi manual /
 halaman uji), **warna tablet** (8 pilihan), **layar mati** (1/2/5/10 menit atau selalu nyala,
-tetap nyala saat dicas), ubah alamat, sembunyikan aplikasi, ganti PIN, status, mode perawatan
-(buka kunci sementara), dan lepas Ril.
+tetap nyala saat dicas), ubah alamat, sembunyikan aplikasi, ganti PIN, status, **tes sambungan**,
+mode perawatan (buka kunci sementara), dan lepas Ril.
+
+**Tes sambungan (11 Des 2026):** menu pemilik › *Tes sambungan*, atau tombol **Cek sambungan** di
+layar "Tidak tersambung ke server toko" (tanpa PIN). Ril memeriksa dari dirinya sendiri: jaringan
+tablet dan jaringan yang dipakai Ril, cari nama server, sambung ke server, jawaban server
+(`/api/health/` untuk kasir), dan printer. Hasilnya satu kesimpulan biasa, misalnya "Tailscale
+tersambung, tetapi Ril TIDAK lewat Tailscale" (Ril dikecualikan di split tunneling) atau "jaringan
+untuk Ril diblokir" (izin data Samsung). Foto layarnya kalau perlu dikirim ke pemilik.
+
+**Foto bukti:** kalau kamera ditutup tanpa foto atau fotonya kosong, Ril sekarang memberi tahu
+("Ambil foto lagi") — dulu diam saja.
 
 **Tab Pengaturan (tanpa PIN, untuk karyawan):** warna tablet, layar mati, dan **kecerahan** (penggeser
 5–100% atau otomatis). Kecerahan manual mencegah layar meredup sendiri di tempat agak gelap. Sebagai
