@@ -31,7 +31,7 @@ object Sambungan {
     private const val BATAS_SAMBUNG_MS = 5000
     private const val BATAS_BACA_MS = 8000
 
-    data class Hasil(val kesimpulan: String, val rincian: String, val baik: Boolean)
+    data class Hasil(val kesimpulan: String, val rincian: String, val baik: Boolean, val serverOk: Boolean)
 
     private data class Tahap(val ok: Boolean, val teks: String)
 
@@ -66,15 +66,8 @@ object Sambungan {
         // 5. Printer lewat Wi-Fi toko (tidak lewat Tailscale).
         val cetak = if (printer.isEmpty()) null else {
             val (ph, pp) = Printer.pisah(printer)
-            val wifi = Printer.wifi(c)
-            val mulai = SystemClock.elapsedRealtime()
-            val ok = Printer.terbuka(wifi, ph, pp, BATAS_SAMBUNG_MS)
-            val teks = when {
-                wifi == null -> "tidak ada Wi-Fi"
-                ok -> "menjawab (${SystemClock.elapsedRealtime() - mulai} ms)"
-                else -> "TIDAK menjawab"
-            }
-            Tahap(ok, teks)
+            val (ok, teks) = Printer.ujiJalur(Printer.wifi(c), ph, pp, BATAS_SAMBUNG_MS)
+            Tahap(ok, if (ok) "menjawab — $teks" else "TIDAK menjawab — $teks")
         }
         rincian.appendLine("Printer ${printer.ifEmpty { "belum diatur" }}: ${cetak?.teks ?: "-"}")
 
@@ -98,7 +91,7 @@ object Sambungan {
             else ->
                 "Server tersambung tetapi jawabannya bermasalah (lihat tahap 3). Foto layar ini dan kirim ke pemilik."
         }
-        return Hasil(kesimpulan, rincian.toString().trimEnd(), http.ok && cetak?.ok != false)
+        return Hasil(kesimpulan, rincian.toString().trimEnd(), http.ok && cetak?.ok != false, http.ok)
     }
 
     private fun jenis(c: NetworkCapabilities): String {

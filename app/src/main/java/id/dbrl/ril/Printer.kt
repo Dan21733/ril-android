@@ -37,13 +37,57 @@ object Printer {
 
     private fun soket(n: Network?): Socket = n?.socketFactory?.createSocket() ?: Socket()
 
+    /**
+     * Jalur terakhir yang berhasil: `true` = jalur biasa (tanpa mengikat ke Wi-Fi).
+     *
+     * 12 Des 2026: di satu tablet (Android 14) soket yang diikat ke jaringan Wi-Fi tidak pernah sampai
+     * ke printer, padahal layanan cetak bawaan Android di tablet yang sama bisa mencetak ke IP yang
+     * sama lewat jalur biasa. Di Android, aplikasi hanya boleh memakai jaringan di bawah VPN secara
+     * langsung kalau VPN-nya mengizinkan (allowBypass); kalau tidak, lalu lintasnya dipaksa lewat VPN.
+     * Jadi dicoba dua-duanya, dan yang berhasil dicoba duluan berikutnya.
+     */
+    @Volatile private var jalurBiasa = false
+
+    private fun sambung(n: Network?, host: String, port: Int, batas: Int): Socket {
+        val urutan = (if (jalurBiasa) listOf(null, n) else listOf(n, null)).distinct()
+        var galat: Exception? = null
+        for (jalur in urutan) {
+            val s = soket(jalur)
+            try {
+                s.connect(InetSocketAddress(host, port), batas)
+                if (n != null) jalurBiasa = jalur == null
+                return s
+            } catch (e: Exception) {
+                runCatching { s.close() }
+                galat = e
+            }
+        }
+        throw galat ?: java.io.IOException("Tidak ada jalur ke $host:$port")
+    }
+
+    /** Untuk Tes sambungan: hasil tiap jalur ke printer, dalam bahasa biasa. */
+    fun ujiJalur(n: Network?, host: String, port: Int, batas: Int): Pair<Boolean, String> {
+        fun coba(jalur: Network?): String = try {
+            val mulai = android.os.SystemClock.elapsedRealtime()
+            soket(jalur).use { it.connect(InetSocketAddress(host, port), batas) }
+            "menjawab (${android.os.SystemClock.elapsedRealtime() - mulai} ms)"
+        } catch (e: Exception) {
+            "GAGAL (${e.javaClass.simpleName}${e.message?.let { ": " + it.take(60) } ?: ""})"
+        }
+        val lewatWifi = if (n == null) "tidak ada Wi-Fi" else coba(n)
+        val lewatBiasa = coba(null)
+        val ok = lewatWifi.startsWith("menjawab") || lewatBiasa.startsWith("menjawab")
+        if (n != null && ok) jalurBiasa = !lewatWifi.startsWith("menjawab")
+        return ok to "diikat ke Wi-Fi: $lewatWifi · jalur biasa: $lewatBiasa"
+    }
+
     fun pisah(alamat: String): Pair<String, Int> {
         val bagian = alamat.trim().split(":")
         return bagian[0] to (bagian.getOrNull(1)?.toIntOrNull() ?: PORT)
     }
 
     fun terbuka(n: Network?, host: String, port: Int = PORT, batas: Int = BATAS_SAMBUNG): Boolean = try {
-        soket(n).use { it.connect(InetSocketAddress(host, port), batas); true }
+        sambung(n, host, port, batas).use { true }
     } catch (e: Exception) {
         false
     }
@@ -51,8 +95,7 @@ object Printer {
     /** Kirim byte ke printer. Melempar kalau printer tidak bisa dihubungi. */
     fun kirim(n: Network?, alamat: String, data: ByteArray) {
         val (host, port) = pisah(alamat)
-        soket(n).use { s ->
-            s.connect(InetSocketAddress(host, port), BATAS_SAMBUNG)
+        sambung(n, host, port, BATAS_SAMBUNG).use { s ->
             s.soTimeout = 8000
             s.getOutputStream().apply { write(data); flush() }
         }
@@ -60,8 +103,7 @@ object Printer {
 
     /** Nama model kalau halaman web printer menyebut EPSON/TM-, "" kalau tidak tahu. */
     fun kenaliEpson(n: Network?, host: String): String = try {
-        soket(n).use { s ->
-            s.connect(InetSocketAddress(host, 80), 800)
+        sambung(n, host, 80, 800).use { s ->
             s.soTimeout = 1200
             s.getOutputStream().write("GET / HTTP/1.0\r\nHost: $host\r\n\r\n".toByteArray())
             val teks = s.getInputStream().readBytes().take(20000).toByteArray().toString(Charsets.ISO_8859_1)

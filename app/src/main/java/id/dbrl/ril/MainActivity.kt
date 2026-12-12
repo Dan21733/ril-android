@@ -2,7 +2,9 @@ package id.dbrl.ril
 
 import android.app.Activity
 import android.app.ActivityManager
+import android.app.AlarmManager
 import android.app.AlertDialog
+import android.app.PendingIntent
 import android.content.ClipData
 import android.content.Context
 import android.content.Intent
@@ -10,7 +12,10 @@ import android.graphics.Color
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Uri
+import android.net.http.SslError
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.provider.MediaStore
 import android.provider.Settings
@@ -20,10 +25,12 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.webkit.CookieManager
+import android.webkit.SslErrorHandler
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -272,7 +279,13 @@ class MainActivity : Activity() {
                 if (!req.isForMainFrame) return
                 // Mundur ke halaman hasil kirim formulir: bukan masalah sambungan, buka ulang saja.
                 if (err.description?.contains("ERR_CACHE_MISS") == true) { bersihkanRiwayat = true; view.loadUrl(setelan.alamat); return }
-                tampilGalat()
+                tampilGalat("${err.description} (kode ${err.errorCode})")
+            }
+
+            override fun onReceivedSslError(view: WebView, h: SslErrorHandler, e: SslError) {
+                // Sertifikat ditolak: jangan pernah diteruskan, tapi tunjukkan alasannya (dulu layar kosong).
+                h.cancel()
+                tampilGalat("Sertifikat server ditolak (jenis ${e.primaryError})")
             }
 
             override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
@@ -331,8 +344,9 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun tampilGalat() {
-        galatTeks.text = "Tidak tersambung ke server toko.\n\nPastikan internet menyala dan Tailscale tersambung, lalu coba lagi."
+    private fun tampilGalat(sebab: String = "") {
+        galatTeks.text = "Tidak tersambung ke server toko.\n\nPastikan internet menyala dan Tailscale tersambung, lalu coba lagi." +
+            if (sebab.isNotEmpty()) "\n\n($sebab)" else ""
         galat.visibility = View.VISIBLE
     }
 
@@ -441,6 +455,7 @@ class MainActivity : Activity() {
             "Ganti PIN pemilik" to { mintaPinBaru(wajib = false) },
             "Status perangkat" to { statusPerangkat() },
             "Tes sambungan" to { tesSambungan() },
+            "Mulai ulang Ril" to { konfirmasiMulaiUlang() },
         )
         if (pemilik) {
             if (perawatan) pilihan.add(Pair("Kunci lagi") { perawatan = false; kunci(); pesan("Tablet dikunci lagi.") })
@@ -667,29 +682,106 @@ class MainActivity : Activity() {
         AlertDialog.Builder(this).setTitle("Status perangkat").setMessage(teks).setPositiveButton("Tutup", null).show()
     }
 
-    /** Tes sambungan Ril ke server dan printer, tahap demi tahap (Sambungan.kt, 11 Des 2026). */
+    /**
+     * Tes sambungan Ril ke server dan printer (Sambungan.kt, 11 Des 2026), ditambah tes lewat mesin halaman
+     * (WebView) sendiri (12 Des 2026): di satu tablet jalur Android baik tetapi halaman kasir tetap offline.
+     */
     private fun tesSambungan() {
         val tunggu = AlertDialog.Builder(this).setTitle("Tes sambungan")
-            .setMessage("Memeriksa jaringan, server, dan printer… (paling lama ±20 detik)")
+            .setMessage("Memeriksa jaringan, server, halaman, dan printer… (paling lama ±30 detik)")
             .setCancelable(false).show()
         val alamat = setelan.alamat
         val kasir = setelan.mode == Setelan.MODE_KASIR
         val printer = setelan.printer
+        val u = Uri.parse(alamat)
+        val alamatUji = if (kasir) "${u.scheme}://${u.authority}/api/health/" else alamat
         Thread {
             val h = runCatching { Sambungan.uji(applicationContext, alamat, kasir, printer) }
-                .getOrElse { Sambungan.Hasil("Tes gagal dijalankan: ${it.message}", "", false) }
+                .getOrElse { Sambungan.Hasil("Tes gagal dijalankan: ${it.message}", "", false, false) }
             val versi = runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull() ?: "-"
+            val mesin = runCatching { WebView.getCurrentWebViewPackage()?.versionName }.getOrNull() ?: "-"
             runOnUiThread {
-                tunggu.dismiss()
-                if (isFinishing) return@runOnUiThread
-                AlertDialog.Builder(this)
-                    .setTitle(if (h.baik) "Sambungan baik" else "Ada yang putus")
-                    .setMessage("${h.kesimpulan}\n\n${h.rincian}\n\nRil $versi · ${android.os.Build.MODEL}")
-                    .setPositiveButton("Tutup", null)
-                    .setNeutralButton("Tes lagi") { _, _ -> tesSambungan() }
-                    .show()
+                ujiWebView(alamatUji) { hasilHalaman, halamanOk ->
+                    tunggu.dismiss()
+                    if (isFinishing) return@ujiWebView
+                    val putusDiHalaman = h.serverOk && !halamanOk
+                    val kesimpulan = if (putusDiHalaman)
+                        "Ril tersambung ke server, tetapi mesin halaman (WebView) TIDAK. Pilih Mulai ulang Ril. Kalau tetap, foto layar ini untuk pemilik."
+                    else h.kesimpulan
+                    val baik = h.baik && halamanOk
+                    val dlg = AlertDialog.Builder(this)
+                        .setTitle(if (baik) "Sambungan baik" else "Ada yang putus")
+                        .setMessage("$kesimpulan\n\n${h.rincian}\n4. Lewat mesin halaman: $hasilHalaman\n\nRil $versi · WebView $mesin · ${android.os.Build.MODEL}")
+                        .setPositiveButton("Tutup", null)
+                        .setNeutralButton("Tes lagi") { _, _ -> tesSambungan() }
+                    if (putusDiHalaman) dlg.setNegativeButton("Mulai ulang Ril") { _, _ -> mulaiUlang() }
+                    dlg.show()
+                }
             }
         }.start()
+    }
+
+    /**
+     * Buka alamat di WebView sementara (proses dan tumpukan jaringan yang sama dengan halaman kasir) dan
+     * laporkan alasan gagalnya persis dari mesin halaman, mis. net::ERR_NAME_NOT_RESOLVED.
+     */
+    private fun ujiWebView(url: String, selesai: (String, Boolean) -> Unit) {
+        val uji = WebView(this)
+        val waktu = Handler(Looper.getMainLooper())
+        val mulai = SystemClock.elapsedRealtime()
+        var beres = false
+        fun akhir(teks: String, ok: Boolean) {
+            if (beres) return
+            beres = true
+            waktu.removeCallbacksAndMessages(null)
+            runCatching { uji.stopLoading(); uji.destroy() }
+            selesai(teks, ok)
+        }
+        uji.settings.javaScriptEnabled = false
+        uji.settings.cacheMode = WebSettings.LOAD_NO_CACHE
+        uji.webViewClient = object : WebViewClient() {
+            override fun onReceivedError(view: WebView, req: WebResourceRequest, err: WebResourceError) {
+                if (req.isForMainFrame) akhir("GAGAL: ${err.description} (kode ${err.errorCode})", false)
+            }
+            override fun onReceivedHttpError(view: WebView, req: WebResourceRequest, res: WebResourceResponse) {
+                // Server menjawab (walau bukan 200): jalur jaringan halaman hidup.
+                if (req.isForMainFrame) akhir("HTTP ${res.statusCode} (${SystemClock.elapsedRealtime() - mulai} ms)", true)
+            }
+            override fun onReceivedSslError(view: WebView, h: SslErrorHandler, e: SslError) {
+                h.cancel()
+                akhir("GAGAL: sertifikat ditolak (jenis ${e.primaryError})", false)
+            }
+            override fun onPageFinished(view: WebView, u: String?) {
+                akhir("berhasil (${SystemClock.elapsedRealtime() - mulai} ms)", true)
+            }
+        }
+        waktu.postDelayed({ akhir("GAGAL: tidak ada jawaban dalam 10 detik", false) }, 10_000)
+        uji.loadUrl(url)
+    }
+
+    private fun konfirmasiMulaiUlang() {
+        AlertDialog.Builder(this).setTitle("Mulai ulang Ril?")
+            .setMessage("Ril ditutup lalu dibuka lagi (±3 detik). Nota, keranjang, dan antrean tetap aman. Jangan saat sedang bayar.")
+            .setPositiveButton("Mulai ulang") { _, _ -> mulaiUlang() }
+            .setNegativeButton("Batal", null).show()
+    }
+
+    /**
+     * Tutup proses Ril lalu buka lagi. "Paksa berhenti" di Pengaturan dimatikan Android untuk device owner,
+     * padahal mesin halaman kadang menyimpan keadaan jaringan lama (mis. Ril menyala sebelum Tailscale) yang
+     * hanya hilang kalau prosesnya benar-benar baru (12 Des 2026). Ril adalah layar utama, jadi Android juga
+     * membukanya lagi sendiri; alarm di bawah hanya cadangan.
+     */
+    private fun mulaiUlang() {
+        runCatching {
+            val buka = Intent(this, MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+            val pi = PendingIntent.getActivity(this, 0, buka, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_CANCEL_CURRENT)
+            (getSystemService(Context.ALARM_SERVICE) as AlarmManager).set(AlarmManager.RTC, System.currentTimeMillis() + 1000, pi)
+        }
+        CookieManager.getInstance().flush()
+        finishAffinity()
+        android.os.Process.killProcess(android.os.Process.myPid())
     }
 
     /** Semua jaringan yang sedang tersambung, untuk diagnosis tablet "offline" (23 Nov 2026). */

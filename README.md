@@ -28,6 +28,16 @@ tablet dan jaringan yang dipakai Ril, cari nama server, sambung ke server, jawab
 (`/api/health/` untuk kasir), dan printer. Hasilnya satu kesimpulan biasa, misalnya "Tailscale
 tersambung, tetapi Ril TIDAK lewat Tailscale" (Ril dikecualikan di split tunneling) atau "jaringan
 untuk Ril diblokir" (izin data Samsung). Foto layarnya kalau perlu dikirim ke pemilik.
+Tahap terakhir membuka server lewat **mesin halaman (WebView)** Ril sendiri, karena bisa saja jalur
+Android baik tetapi mesin halaman masih menyimpan keadaan jaringan lama (12 Des 2026: Ril menyala
+sebelum Tailscale). Layar "Tidak tersambung" sekarang juga menampilkan kode error mesin halaman.
+
+**Jalur ke printer (12 Des 2026):** Ril mencoba soket yang diikat ke Wi-Fi dulu, lalu jalur biasa
+kalau gagal; yang berhasil dipakai duluan berikutnya. Di satu tablet Android 14 jalur Wi-Fi tidak pernah
+sampai padahal layanan cetak bawaan Android bisa. Tes sambungan menampilkan hasil kedua jalur.
+
+**Mulai ulang Ril:** menu pemilik › *Mulai ulang Ril* (atau tombol di hasil tes kalau mesin halaman
+yang putus). Pengganti "Paksa berhenti", yang dimatikan Android untuk device owner. Data aman.
 
 **Foto bukti:** kalau kamera ditutup tanpa foto atau fotonya kosong, Ril sekarang memberi tahu
 ("Ambil foto lagi") — dulu diam saja.
